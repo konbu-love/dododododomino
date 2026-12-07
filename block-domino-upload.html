@@ -1,0 +1,59 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ブロック・ドミノ</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#103d36;color:#fff8e4;font:16px/1.5 system-ui,sans-serif}main{max-width:680px;margin:auto;padding:20px 16px}header,aside,.actions{display:flex;align-items:center;justify-content:space-between;gap:8px}h1{font: bold clamp(22px,6vw,34px) serif;margin:0}button{font:inherit;cursor:pointer;border:0;border-radius:7px;min-height:44px}header button{background:transparent;color:#f9e9bd;text-decoration:underline;font-size:14px}section{margin:18px 0;padding:15px;border:1px solid #729184;border-radius:12px;background:#174b40}aside{font-weight:bold}.board,.rack{display:flex;flex-wrap:wrap;gap:4px;align-content:center}.board{min-height:135px;padding:16px 0}.tile{--size:22px;background:#fff4d7;border:1px solid #cdbd97;border-radius:5px;display:inline-flex;align-items:center;color:#192d2b;box-shadow:0 2px 0 #aa997b}.half{width:var(--size);height:var(--size);display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);padding:2px;place-items:center}.half+.half{border-left:1px solid #ab9e84}.pip{width:75%;aspect-ratio:1;background:currentColor;border-radius:50%}.rack{gap:10px;padding:10px 3px}.rack button{background:transparent;padding:0}.rack .tile{--size:27px;flex-direction:column}.rack .half+.half{border:0;border-top:1px solid #ab9e84}.rack button{min-width:44px}.rack button[aria-pressed=true]{outline:3px solid #ffce61}.rack button:disabled{opacity:.52}.actions button,#pass{background:#fada88;color:#203c31;padding:7px 16px;font-weight:bold}.actions button:disabled{background:#355c51;color:#c4d0c8}#status{font-weight:bold;margin-bottom:4px}#last{font-size:14px;color:#d6e0d4;min-height:1.5em}h2{font-size:18px;margin:14px 0 2px}p{margin:8px 0}
+</style><main><header><h1>ブロック・ドミノ</h1><button id="reset">配り直す</button></header><section><aside><span>場の牌</span><span id="cpu"></span></aside><div class="board" id="board"></div><div class="actions" id="actions"></div></section><div aria-live="polite"><div id="last"></div><p id="status"></p></div><button id="pass" hidden>パスする</button><h2>あなたの手牌</h2><div class="rack" id="rack"></div></main><script>
+const $=id=>document.getElementById(id);
+function deal(){
+ const deck=[];
+ for(let a=0;a<=6;a++)for(let b=a;b<=6;b++)deck.push([a,b]);
+ for(let i=27;i>0;i--){const j=Math.floor(Math.random()*(i+1));[deck[i],deck[j]]=[deck[j],deck[i]]}
+ return {hands:[deck.slice(0,7),deck.slice(7,14)],board:[],turn:Math.floor(Math.random()*2),passes:0,result:'',note:''}
+}
+function sides(board,t){
+ if(!board.length)return ['中央'];
+ return [ ...(t.includes(board[0][0])?['左端']:[]), ...(t.includes(board.at(-1)[1])?['右端']:[]) ]
+}
+const names=['あなた','コンピューター'];
+function advance(g,index,side){
+ const hand=g.hands[g.turn],b=g.board;
+ if(g.result)return false;
+ if(index===null){
+  if(hand.some(t=>sides(b,t).length))return false;
+  g.note=names[g.turn]+'はパスしました。';
+  if(++g.passes===2){
+   const [a,c]=g.hands.map(h=>h.reduce((n,[x,y])=>n+x+y,0));
+   g.result=(a===c?'引き分け':names[a<c?0:1]+'の勝ち')+'（残り点　あなた '+a+' ／ 相手 '+c+'）';
+  }
+ }else{
+  const t=hand[index];if(!t||!sides(b,t).includes(side))return false;
+  const [x,y]=t;hand.splice(index,1);
+  if(side==='左端')b.unshift(y===b[0][0]?t:[y,x]);
+  else b.push(!b.length||x===b.at(-1)[1]?t:[y,x]);
+  g.note=names[g.turn]+'が'+side+'に置きました。';g.passes=0;
+  if(!hand.length)g.result=names[g.turn]+'の勝ち！';
+ }
+ g.turn=1-g.turn;return true
+}
+const dots=[[],[4],[0,8],[0,4,8],[0,2,6,8],[0,2,4,6,8],[0,2,3,5,6,8]];
+function tile(t){
+ const el=document.createElement('span');el.className='tile';el.role='img';el.setAttribute('aria-label',t.join('と'));
+ for(const n of t){const h=document.createElement('span');h.className='half';
+ for(const p of dots[n]){const d=document.createElement('i');d.className='pip';d.style.gridArea=(1+Math.floor(p/3))+'/'+(1+p%3);h.append(d)}el.append(h)}return el
+}
+let g,selected=-1;
+function play(i,side){if(!advance(g,i,side))return;selected=-1;
+ if(!g.result&&g.turn===1){const k=g.hands[1].findIndex(t=>sides(g.board,t).length);advance(g,k<0?null:k,k<0?'':sides(g.board,g.hands[1][k])[0])}render()}
+function render(){
+ const b=g.board,h=g.hands[0],allowed=selected<0?[]:sides(b,h[selected]);
+ $('cpu').textContent='相手　'+g.hands[1].length+'枚';$('board').replaceChildren(...b.map(tile));
+ if(!b.length)$('board').textContent='最初の牌を中央に置きます。';
+ $('actions').replaceChildren();for(const side of b.length?['左端','右端']:['中央']){
+ const btn=document.createElement('button');btn.textContent=side+'に置く';btn.disabled=!!g.result||!allowed.includes(side);btn.onclick=()=>play(selected,side);$('actions').append(btn)}
+ $('rack').replaceChildren();h.forEach((t,i)=>{const btn=document.createElement('button');btn.append(tile(t));btn.disabled=!!g.result||!sides(b,t).length;btn.setAttribute('aria-pressed',i===selected);btn.onclick=()=>{selected=i;render()};$('rack').append(btn)});
+ const blocked=!h.some(t=>sides(b,t).length);$('last').textContent=g.note;$('pass').hidden=!!g.result||!blocked;
+ $('status').textContent=g.result||(blocked?'置ける牌がありません。':selected>=0?'置く場所を選んでください。':'手牌から置きたい牌をタップ。');
+ $('reset').textContent=g.result?'もう一局':'配り直す'
+}
+function start(){g=deal();selected=-1;if(g.turn)advance(g,0,'中央');else g.note='あなたが先手です。';render()}
+$('pass').onclick=()=>play(null,'');$('reset').onclick=start;start();
+</script></html>
