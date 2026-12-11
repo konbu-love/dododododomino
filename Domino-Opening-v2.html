@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>The ドミノ ～After the Domino Toppling～</title>
+<style>
+body{margin:0;background:#03070e;color:#ffedca;font-family:Georgia,serif;overflow:hidden}
+canvas,#veil,#gate,#title{position:absolute;inset:0;width:100%;height:100%}
+#veil{background:radial-gradient(ellipse,#0000 35%,#01031088 100%);pointer-events:none}
+#gate,#title{display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center}
+#gate{background:linear-gradient(transparent 40%,#02050dcc);justify-content:flex-end;padding-bottom:14svh;box-sizing:border-box}
+button{font:12px Georgia,serif;letter-spacing:.2em;color:inherit;background:#04091099;border:1px solid #ffdb9677;padding:15px 21px;cursor:pointer;border-radius:2px}
+#play{font-size:15px;padding:18px 38px;background:linear-gradient(110deg,#ad783e,#fff1bd,#dfb774);color:#160f06;border:1px solid #ffe9bb;box-shadow:0 0 32px #ffba4833}
+#skip,#mute{position:absolute;top:max(14px,env(safe-area-inset-top));right:14px}
+#mute{right:auto;left:14px}
+#title{pointer-events:none;opacity:0;font-size:min(15vw,18vh);filter:drop-shadow(0 4px 20px black)}
+b{font-family:Georgia,"Noto Serif CJK JP","Yu Mincho",serif;letter-spacing:.06em;background:linear-gradient(#c99240 4%,#fffde6 35%,#e1b568 57%,#ad742b 62%,#ffe3a0 85%);background-clip:text;-webkit-background-clip:text;color:transparent}
+i{font-size:.56em;letter-spacing:.08em;font-weight:normal}
+small{font-size:.235em;letter-spacing:.12em;border-top:1px solid #d5a96599;padding:1em .4em;margin-top:.45em}
+[hidden]{display:none!important}
+</style></head><body>
+<canvas></canvas><div id="veil"></div>
+<div id="title"><b><i>The</i> ドミノ</b><small>～ After the Domino Toppling ～</small></div>
+<div id="gate"><button id="play">▶　上映開始</button></div>
+<button id="mute">♪ ON</button><button id="skip">SKIP ›</button>
+<!-- iframe integration: listen for message from iframe.contentWindow with data.type='domino-opening-end', then remove the iframe. -->
+<script>
+(()=>{
+const $=id=>document.getElementById(id),canvas=document.querySelector('canvas'),gate=$('gate'),play=$('play'),skip=$('skip'),mute=$('mute'),title=$('title');
+let running=false,ac,master,sound=true,frame,last,clock=0;
+function end(skipped){
+ if(skipped&&gl){clock=19.6;draw(clock)}
+ running=false;cancelAnimationFrame(frame);if(ac)ac.close();ac=null;
+ gate.hidden=false;play.textContent='↻　もう一度見る';skip.hidden=true;
+ const data={type:'domino-opening-end',skipped};
+ window.dispatchEvent(new CustomEvent(data.type,{detail:data}));
+ if(parent!==window)parent.postMessage(data,'*');
+}
+skip.onclick=()=>end(true);
+mute.onclick=()=>{sound=!sound;mute.textContent=sound?'♪ ON':'♪ OFF';if(ac)master.gain.setTargetAtTime(sound?.48:0,ac.currentTime,.012)};
+const gl=canvas.getContext('webgl2',{alpha:false,antialias:true,preserveDrawingBuffer:true});
+if(!gl){play.textContent='WebGL 2 が必要です';play.disabled=true;return}
+const shared=`#version 300 es
+precision highp float;
+precision highp int;
+uniform vec3 eye,aim;
+uniform float t,lens,roll,wave;
+uniform vec2 res;
+uniform int pass;
+mat3 camera(){
+ vec3 f=normalize(aim-eye),r=normalize(cross(f,vec3(0,1,0))),u=cross(r,f);
+ return mat3(r*cos(roll)+u*sin(roll),u*cos(roll)-r*sin(roll),f);
+}
+`;
+const vs=shared+`
+uniform float bends[72];
+out vec3 p,n,q;
+flat out float id,heat,metal;
+const int order[6]=int[6](0,1,2,2,1,3);
+void main(){
+ int j=gl_VertexID;
+ if(pass==0){gl_Position=vec4(j==1?3.:-1.,j==2?3.:-1.,0,1);return;}
+ int k=gl_InstanceID;
+ id=float(k);
+ float i=float(k%72),a=float(k/72)*.39269908;
+ float r=6.+i*.89;
+ a+=.92*log(r/6.);
+ vec3 radial=vec3(cos(a),0,sin(a)),side=vec3(-sin(a),0,cos(a));
+ vec3 D=-normalize(radial+.92*side),U=vec3(0,1,0),R=cross(U,D);
+ vec3 base=r*radial;
+ float age=i-wave;
+ metal=mod(i,9.)==0.?1.:0.;
+ if(k==1152){base=vec3(0);D=vec3(0,0,-1);R=vec3(-1,0,0);age=(t-13.55)*2.9;metal=1.;}
+ float v=clamp(age,0.,1.);
+ float angle=k==1152?1.5707963*v*(.54+.46*v):bends[k%72];
+ heat=exp(-abs(age-.6)*.78);
+ float c=cos(angle),s=sin(angle);
+ mat3 rot=mat3(R,U*c+D*s,D*c-U*s);
+ int face=j/6,h=order[j%6];
+ vec3 xyz=vec3(float(h%2)*2.-1.,float(h/2)*2.-1.,face%2==0?1.:-1.);
+ vec3 normal=vec3(0,0,xyz.z);
+ if(face/2==1){xyz=xyz.zxy;normal=normal.zxy;}
+ if(face/2==2){xyz=xyz.yzx;normal=normal.yzx;}
+ n=rot*normal;
+ q=xyz*vec3(.5,1.,.145);
+ float scale=k==1152?1.85:1.;
+ p=base+scale*(rot*(q+vec3(0,1,-.145))+D*.145);
+ if(pass==1){p.xz+=p.y*vec2(.88,-.34);p.y=.002;}
+ vec3 b=(p-eye)*camera();
+ gl_Position=vec4(b.xy*lens*res.y/res,b.z*1.0002-.16,b.z);
+}
+`;
+const fs=shared+`
+in vec3 p,n,q;
+flat in float id,heat,metal;
+out vec4 color;
+const vec3 gold=vec3(1.,.53,.16),blue=vec3(.23,.54,.83);
+float hash(vec2 a){return fract(sin(dot(a,vec2(13.71,71.21)))*4375.5);}
+float line(float x,float w){return 1.-smoothstep(w,w+max(.001,fwidth(x)),abs(x));}
+float pip(vec2 xy,float count){
+ vec2 a=abs(xy);
+ float d=2.;
+ if(mod(count,2.)>.5)d=length(xy);
+ if(count>=2.)d=min(d,min(length(xy-.245),length(xy+.245)));
+ if(count>=4.)d=min(d,length(a-.245));
+ if(count==6.)d=min(d,length(a-vec2(.245,0)));
+ return 1.-smoothstep(.071,.076+fwidth(xy.x)+fwidth(xy.y),d);
+}
+void main(){
+ vec2 uv=(2.*gl_FragCoord.xy-res)/res.y;
+ vec3 ray=normalize(camera()*vec3(uv,lens));
+ vec3 light=normalize(vec3(-.94,.275,.34));
+ float sun=length(ray-light);
+ vec3 fog=vec3(.11,.155,.24)+gold*.55*exp(-sun*2.9);
+ vec3 col;
+ if(pass==0){
+ float altitude=abs(ray.y);
+ col=mix(fog,vec3(.008,.017,.054),1.-exp(-altitude*4.));
+ float star=hash(floor(ray.xy*670.));
+ col+=smoothstep(.997,1.,star)*smoothstep(.04,.4,ray.y)*.7;
+ col+=gold*(.034/(abs(sun-.113)+.009)+.25*exp(-sun*3.));
+ if(sun<.113)col=mix(vec3(.009,.012,.032),col,smoothstep(.101,.114,sun));
+ if(ray.y<0.){
+ vec3 world=eye-ray*eye.y/ray.y;
+ float r=length(world.xz),a=atan(world.z,world.x);
+ float ring=abs(fract(r/6.+.5)-.5)*6.;
+ float spoke=abs(sin(a*8.))*r;
+ float front=6.+max(wave,0.)*.89;
+ float pulse=exp(-abs(r-front)*.6)*smoothstep(-4.,0.,wave);
+ float etch=line(ring,.018)+.4*line(ring-.18,.008)+.55*line(spoke,.045);
+ etch+=line(ring-.38,.09)*step(.84,cos(192.*a));
+ float shine=pow(max(0.,dot(reflect(ray,vec3(0,1,0)),light)),24.);
+ vec3 floorCol=vec3(.017,.042,.081)+blue*(.036+.026*sin(r*.7+a*5.))+gold*(.16*etch+pulse*.85+shine*.84);
+ floorCol+=gold*(line(r-3.3,.035)+line(r-3.48,.014))*.84;
+ col=mix(floorCol,fog,smoothstep(64.,190.,length(eye-world)));
+ }
+ }else if(pass==1){col=vec3(.005,.012,.029);}
+ else{
+ vec3 N=normalize(n),V=normalize(eye-p);
+ vec3 margin=vec3(.5,1.,.145)-abs(q);
+ float edge=min(max(margin.x,margin.y),min(max(margin.y,margin.z),max(margin.z,margin.x)));
+ float rim=1.-smoothstep(.002,.018+min(.012,fwidth(edge)),edge);
+ float face=step(.1449,abs(q.z));
+ vec2 cell=vec2(q.x,abs(q.y)-.5);
+ float count=id>1151.?6.:mod(id*3.+(q.y>0.?4.:1.),7.);
+ float dots=pip(cell,count)*face;
+ float border=face*(line(min(margin.x,margin.y)-.048,.006)+line(q.y,.01));
+ vec3 body=mix(vec3(.77,.83,.87),vec3(.94,.57,.19),metal);
+ body=mix(body,vec3(.025,.036,.067),max(dots,min(1.,border)));
+ float spec=pow(max(0.,dot(reflect(-V,N),light)),22.);
+ col=body*(vec3(.32,.39,.52)+max(0.,dot(N,light))*vec3(.84,.65,.37)+.42*max(0.,N.y));
+ col+=gold*(spec+.49*rim+heat*(1.2+rim)) + blue*pow(1.-abs(dot(N,V)),4.)*.32;
+ col*=.72+.28*smoothstep(0.,.55,p.y);
+ col=mix(col,fog,smoothstep(56.,155.,length(p-eye))*.58);
+ }
+ color=vec4(col,1);
+}
+`;
+const program=gl.createProgram();
+for(const [type,src] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){
+ const shader=gl.createShader(type);gl.shaderSource(shader,src);gl.compileShader(shader);
+ if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));gl.attachShader(program,shader)
+}
+gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+gl.useProgram(program);
+const loc={};for(const k of 't eye aim wave lens roll res pass'.split(' '))loc[k]=gl.getUniformLocation(program,k);
+function resize(){
+ const d=Math.min(devicePixelRatio,Math.sqrt(850000/(innerWidth*innerHeight)));
+ canvas.width=Math.round(innerWidth*d);canvas.height=Math.round(innerHeight*d);
+ gl.viewport(0,0,canvas.width,canvas.height);gl.uniform2f(loc.res,canvas.width,canvas.height)
+}
+resize();
+const clamp=x=>Math.max(0,Math.min(1,x)),smooth=x=>clamp(x)**2*(3-2*clamp(x));
+// Identical arms share one 72-angle solution. Each hinge is the lower leading edge.
+// Project the hinge spacing onto the next tile's forward axis. Account for
+// the near corner of the top edge as the two headings differ on the spiral.
+const bends=new Float32Array(72), joints=[], bendLoc=gl.getUniformLocation(program,'bends[0]');
+for(let i=1;i<72;i++){
+ const r=6+.89*i,prev=r-.89,d=.92*Math.log(r/prev);
+ const c=Math.cos(d),s=Math.sin(d);
+ const gap=(r*(c+.92*s)-prev)/Math.hypot(1,.92)+.145*(1-c)-.5*s;
+ joints[i]={c,gap,hit:Math.asin((gap-.29)/(2*c))};
+}
+function solve(w){
+ bends.fill(0);
+ const first=Math.max(0,Math.ceil(w));
+ if(first>71)return;
+ const u=clamp((first-w)/(first===0?2.5:1));
+ let a=(first===0?Math.PI/2:joints[first].hit)*u*(first===71?.54+.46*u:first===0?.74+.26*u:1);
+ bends[first]=a;
+ // Contact moves from the top corner to the other tile’s lower rear edge as it settles.
+ for(let i=first+1;i<72;i++){
+  const {c,gap}=joints[i],x=Math.cos(a),y=Math.sin(a);
+  const edge=Math.atan2(gap-.29*x,.29*c*y);
+  a=gap*x<.29?edge:Math.atan2(y,c*x)+Math.asin((gap*x-.29)/(2*Math.hypot(c*x,y)));
+  bends[i]=a;
+ }
+}
+function draw(t){
+ let wave=t<3?71-(t-1.25)*1.6:t<12.8?68.2-(t-3)*6.96:-(t-12.8)*6.96;
+ solve(t<3.1?70-(t-1.35)*1.6:67.2-(t-3.1)*6.96);
+ gl.uniform1fv(bendLoc,bends);
+ let r=6+.89*Math.max(0,Math.min(71,wave)),a=.92*Math.log(r/6)+Math.PI;
+ const point=(R,Y,A)=>[R*Math.cos(A),Y,R*Math.sin(A)];
+ let eye,aim,lens=1.65,roll=0,aspect=innerWidth/innerHeight;
+ if(t<5.9){
+ let u=smooth(t/5.9),x=3.9+u*4,y=1.42+u*3.7;
+ aim=point(r,1,a);
+ eye=point(r+x,y,a+(.45-1.0*u)*x/r);
+ lens=1.68-.42*u;roll=-.1*u
+ }else if(t<10.9){
+ let u=smooth((t-5.9)/5);
+ eye=point(52*(1-u)+.5,19+u*40,a+1.5+u*1.6);
+ aim=point(r*(1-u),0,a);
+ lens=(1.15+.14*u)*Math.min(1,aspect*1.7);roll=.13+u*.7
+ }else if(t<13.25){
+ let u=(t-10.9)/2.35;
+ eye=point(r+7,8-4*u,a+.32);aim=point(r*(1-u),.7,a);
+ lens=1.24;roll=.12*(1-u)
+ }else{
+ let u=smooth((t-13.25)/5);
+ eye=point(8+u*5,2.4+u*8,1.15+.56*u);aim=[0,1.55,0];lens=1.62
+ }
+ gl.uniform1f(loc.t,t);gl.uniform1f(loc.wave,wave);gl.uniform1f(loc.roll,roll);gl.uniform1f(loc.lens,lens);
+ gl.uniform3fv(loc.eye,eye);gl.uniform3fv(loc.aim,aim);
+ gl.clear(gl.DEPTH_BUFFER_BIT);gl.disable(gl.DEPTH_TEST);gl.uniform1i(loc.pass,0);gl.drawArrays(gl.TRIANGLES,0,3);
+ gl.enable(gl.DEPTH_TEST);
+ for(let i=1;i<=2;i++){gl.uniform1i(loc.pass,i);gl.drawArraysInstanced(gl.TRIANGLES,0,36,1153)}
+ canvas.style.opacity=1-.94*smooth((t-14.6)/1.25);
+ title.style.opacity=smooth((t-15.2)/1.45);
+ title.style.transform='scale('+(1.21-.21*smooth((t-15.1)/3.8))+')'
+}
+function score(){
+ try{
+ ac=new AudioContext();ac.resume();master=ac.createGain();master.gain.value=sound?.48:0;master.connect(ac.destination);
+ const start=ac.currentTime;
+ function note(t,f,len,vol,type='sine',attack=.008,to=f){
+ const o=ac.createOscillator(),g=ac.createGain(),s=start+t;
+ o.type=type;o.frequency.setValueAtTime(f,s);o.frequency.exponentialRampToValueAtTime(to,s+len);
+ g.gain.setValueAtTime(0,s);g.gain.linearRampToValueAtTime(vol,s+attack);g.gain.exponentialRampToValueAtTime(.0001,s+len);
+ o.connect(g);g.connect(master);o.start(s);o.stop(s+len)
+ }
+ for(const [t,f] of [[0,73.42],[3,58.27],[5.9,43.65],[8.4,65.41],[10.9,73.42]]){
+ note(t,135,1.55,.55,'sine',.025,32);
+ for(const m of [1,1.5,2,3,4.01,6])note(t,f*m,Math.min(5,13.65-t),.23/Math.sqrt(m),'triangle',.67)
+ }
+ for(let j=0;j<72;j++){
+ let t=(j<3?1.25+j/1.6:3+(j-2.8)/6.96)+.1;
+ note(t,1320+j%5*115,.065,.23,'triangle',.002,480);
+ note(t,410,.11,.18,'sine',.002,170);
+ if(j>3)note(t+.053,1830,.085,.10,'triangle',.001,580)
+ }
+ note(13.895,1120,.12,.46,'triangle',.002,270);note(13.9,145,.78,.75,'sine',.01,33)
+ }catch(e){mute.hidden=true}
+}
+function tick(now){
+ if(!running)return;
+ if(!document.hidden)clock+=Math.max(0,(now-last)/1000);
+ last=now;draw(clock);
+ if(clock>=19.6)end(false);else frame=requestAnimationFrame(tick)
+}
+document.addEventListener('visibilitychange',()=>{
+ last=performance.now();if(running&&ac)document.hidden?ac.suspend():ac.resume()
+});
+window.addEventListener('resize',()=>{resize();draw(clock)});
+play.onclick=()=>{clock=0;running=true;gate.hidden=true;skip.hidden=false;score();last=performance.now();frame=requestAnimationFrame(tick)};
+draw(0)
+})();
+</script></body></html>
